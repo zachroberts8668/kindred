@@ -19,7 +19,7 @@ local function NameBox()
 end
 
 -- Friends as { key, f, target, lower, online }, online first, then by name.
-local function Candidates()
+function Mail.Candidates()
 	local out = {}
 	for key, f in pairs(ns.db.friends) do
 		if not ns.IsMyKey(key) then
@@ -44,7 +44,7 @@ end
 -- Best friend whose name starts with the typed text.
 local function Match(typed)
 	local lowered = Names.Lower(typed)
-	for _, c in ipairs(Candidates()) do
+	for _, c in ipairs(Mail.Candidates()) do
 		if #c.target > #typed then
 			if c.lowerTarget:sub(1, #lowered) == lowered then
 				return c.target
@@ -73,6 +73,8 @@ local function OnChar(eb)
 end
 
 function Mail.SetRecipient(target)
+	-- Daylight UI's mailbox replaces the game's (which stays open, hidden).
+	if ns.Daylight and ns.Daylight.SetRecipient(target) then return true end
 	local eb = NameBox()
 	if not eb or not (MailFrame and MailFrame:IsShown()) then return false end
 	if SendMailFrame and not SendMailFrame:IsShown() and MailFrameTab2 then
@@ -87,6 +89,7 @@ function Mail.SetRecipient(target)
 end
 
 function Mail.IsOpen()
+	if ns.Daylight and ns.Daylight.MailOpen() then return true end
 	return MailFrame ~= nil and MailFrame:IsShown()
 end
 
@@ -97,7 +100,7 @@ end
 
 local function PickMenu(owner)
 	if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
-	local candidates = Candidates()
+	local candidates = Mail.Candidates()
 	MenuUtil.CreateContextMenu(owner, function(_, root)
 		root:CreateTitle("Mail a Kindred friend")
 		if #candidates == 0 then

@@ -77,6 +77,9 @@ local DEFAULT_SETTINGS = {
 	showMapPins = true,
 	friendsTab = true,
 	style = "modern",
+	-- Look used while Daylight UI is loaded (kept apart, so removing Daylight
+	-- UI brings back the usual one).
+	daylightStyle = "daylight",
 	mailAutocomplete = true,
 	hideOffline = false,
 	sortBy = "status",
@@ -438,6 +441,7 @@ ns.On("PLAYER_LOGIN", function()
 	if ns.MapPins then ns.MapPins.Init() end
 	if ns.FriendsPanel then ns.FriendsPanel.Init() end
 	if ns.Mail then ns.Mail.Init() end
+	if ns.Daylight then ns.Daylight.Init() end
 end)
 
 ---------------------------------------------------------------------------
@@ -463,7 +467,8 @@ local function Debug()
 	p("  Not-found string = " .. tostring(ERR_CHAT_PLAYER_NOT_FOUND_S))
 	p("  SendMailNameEditBox = " .. tostring(SendMailNameEditBox ~= nil))
 	if ns.FriendsPanel then ns.FriendsPanel.Dump(p) end
-	p("  Window style = " .. tostring(ns.UI and ns.UI.GetStyle()) .. " (setting " .. tostring(ns.db.settings.style)
+	if ns.Daylight then ns.Daylight.Dump(p) end
+	p("  Window style = " .. tostring(ns.UI and ns.UI.GetStyle()) .. " (setting " .. tostring(ns.db.settings.style) .. ", with Daylight UI " .. tostring(ns.db.settings.daylightStyle)
 		.. ", modern available = " .. tostring(ns.UI and ns.UI.ModernAvailable()) .. ")")
 	p("  friendsTab setting = " .. tostring(ns.db.settings.friendsTab))
 	if ns.Presence then ns.Presence.DebugDump(p) end
@@ -527,7 +532,7 @@ local function Help()
 	ns.Print("  /ff alerts - toggle online/offline alerts")
 	ns.Print("  /ff minimap - toggle the minimap button")
 	ns.Print("  /ff refresh - check who is online now")
-	ns.Print("  /ff style - switch between the modern and classic window look")
+	ns.Print("  /ff style - switch the window look (Daylight UI, modern, classic)")
 	ns.Print("  /ff debug - show troubleshooting info you can copy")
 end
 
@@ -555,10 +560,10 @@ SlashCmdList.KINDREDFOREVER = function(input)
 		ns.Presence.PingAll(true)
 		ns.Print("Checking your friends...")
 	elseif cmd == "style" then
-		local nextStyle = ns.UI.GetStyle() == "modern" and "classic" or "modern"
-		if nextStyle == "modern" and not ns.UI.ModernAvailable() then
-			ns.Print("The modern look isn't available on this client.")
-			return
+		local order = ns.UI.Styles()
+		local current, nextStyle = ns.UI.GetStyle(), order[1]
+		for i, s in ipairs(order) do
+			if s == current then nextStyle = order[i % #order + 1] end
 		end
 		ns.UI.SetStyle(nextStyle)
 		ns.Print("Window style: " .. nextStyle .. ".")

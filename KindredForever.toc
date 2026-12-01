@@ -6,6 +6,7 @@
 ## IconTexture: Interface\Icons\INV_Misc_GroupNeedMore
 ## SavedVariables: KindredForeverDB
 ## Category: Social
+## OptionalDeps: DaylightUI
 ## X-Curse-Project-ID: 1789721
 
 Names.lua
@@ -17,3 +18,4 @@ Minimap.lua
 MapPins.lua
 FriendsPanel.lua
 Mail.lua
+Daylight.lua

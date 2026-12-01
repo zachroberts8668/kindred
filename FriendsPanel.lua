@@ -111,6 +111,7 @@ function FriendsPanel.UpdateChecked()
 	if tab and tab.isSideTab then
 		tab:SetChecked(ns.UI.IsDockedTo(panel))
 	end
+	if ns.Daylight then ns.Daylight.UpdateChecked() end
 end
 
 local function Install()
@@ -128,6 +129,7 @@ local function Install()
 end
 
 function FriendsPanel.Refresh()
+	if ns.Daylight then ns.Daylight.Refresh() end
 	if tab then tab:SetShown(ns.db.settings.friendsTab) end
 	if panel and not ns.db.settings.friendsTab then
 		ns.UI.HideIfDocked(panel)

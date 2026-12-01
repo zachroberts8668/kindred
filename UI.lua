@@ -6,13 +6,16 @@ local Names = ns.Names
 local UI = {}
 ns.UI = UI
 
--- Two looks. "modern" matches Forever's own Friends panel (SocialUIFrame;
+-- Three looks. "modern" matches Forever's own Friends panel (SocialUIFrame;
 -- templates and atlases from Gethe/wow-ui-source, branch "forever").
--- "classic" is the original dialog-box look.
+-- "classic" is the original dialog-box look. "daylight" is built from the
+-- Daylight UI addon's own pieces (DaylightUI.API: window shell, fonts,
+-- buttons, search box, colors) and is only offered while it's loaded.
 local ICON = "Interface\\Icons\\INV_Misc_GroupNeedMore"
 local METRICS = {
 	classic = { w = 350, h = 500, friendH = 34, headerH = 20 },
 	modern = { w = 360, h = 580, friendH = 60, headerH = 28 },
+	daylight = { w = 360, h = 580, friendH = 58, headerH = 26 },
 }
 local STYLE = "classic"
 local FRAME_W, FRAME_H = 350, 500
@@ -54,11 +57,74 @@ function UI.ModernAvailable()
 		and PortraitFrameMixin ~= nil
 end
 
+-- Daylight UI's public API, or nil when it isn't loaded.
+local function DUI()
+	return ns.Daylight and ns.Daylight.API and ns.Daylight.API() or nil
+end
+
+function UI.DaylightAvailable()
+	local api = DUI()
+	return api ~= nil and type(api.Skin) == "function" and type(api.Text) == "function"
+		and type(api.Button) == "function" and type(api.Input) == "function" and type(api.Colors) == "function"
+end
+
+-- While Daylight UI is loaded the look comes from its own setting.
+local function StyleSetting()
+	if UI.DaylightAvailable() then return "daylightStyle" end
+	return "style"
+end
+
 local function ResolveStyle()
-	local want = ns.db.settings.style
+	local want = ns.db.settings[StyleSetting()]
+	if want == "daylight" and not UI.DaylightAvailable() then want = "modern" end
 	if want == "modern" and not UI.ModernAvailable() then want = "classic" end
-	if want ~= "modern" then want = "classic" end
+	if want ~= "modern" and want ~= "daylight" then want = "classic" end
 	return want
+end
+
+-- Looks that can be picked right now, for /ff style.
+function UI.Styles()
+	local out = {}
+	if UI.DaylightAvailable() then out[#out + 1] = "daylight" end
+	if UI.ModernAvailable() then out[#out + 1] = "modern" end
+	out[#out + 1] = "classic"
+	return out
+end
+
+-- Daylight UI's text colors ({ r, g, b } by role), with fallbacks.
+local INK_FALLBACK = {
+	TITLE = { 1, 0.82, 0 }, VALUE = { 1, 1, 1 }, TEXT = { 0.9, 0.9, 0.9 }, LABEL = { 0.8, 0.7, 0.55 },
+	OFF = { 0.5, 0.5, 0.5 }, GOOD = { 0.3, 0.85, 0.4 }, WARN = { 1, 0.7, 0.2 }, BAD = { 0.95, 0.3, 0.3 },
+}
+local function Ink(role)
+	local api = DUI()
+	if api then
+		local ok, colors = pcall(api.Colors)
+		local c = ok and type(colors) == "table" and colors[role]
+		if c then return c[1], c[2], c[3] end
+	end
+	local c = INK_FALLBACK[role] or INK_FALLBACK.TEXT
+	return c[1], c[2], c[3]
+end
+
+local function Accent()
+	local api = DUI()
+	if api and type(api.Accent) == "function" then
+		local ok, r, g, b = pcall(api.Accent)
+		if ok and r then return r, g, b end
+	end
+	return 1, 0.82, 0
+end
+
+local function Hex(r, g, b)
+	return string.format("|cff%02x%02x%02x", r * 255, g * 255, b * 255)
+end
+
+-- A font string in the player's Daylight UI font and size.
+local function DText(parent, size, justify)
+	local fs = DUI().Text(parent, size, justify or "LEFT")
+	fs:SetWordWrap(false)
+	return fs
 end
 
 local function Font(name, fallback)
@@ -74,6 +140,12 @@ local SORT_LABELS = { status = "Status", name = "Name", level = "Level", zone = 
 
 local function ClassColor(classFile)
 	if not classFile then return nil end
+	-- Daylight UI softens class colors; match it in its look.
+	local api = STYLE == "daylight" and DUI()
+	if api and type(api.ClassColor) == "function" then
+		local ok, r, g, b = pcall(api.ClassColor, classFile)
+		if ok and r then return r, g, b end
+	end
 	if C_ClassColor and C_ClassColor.GetClassColor then
 		local c = C_ClassColor.GetClassColor(classFile)
 		if c then return c.r, c.g, c.b end
@@ -371,6 +443,11 @@ local function OptionsMenu(owner)
 		end)
 		root:CreateDivider()
 		root:CreateTitle("Window style")
+		if UI.DaylightAvailable() then
+			root:CreateRadio("Daylight UI",
+				function() return STYLE == "daylight" end,
+				function() UI.SetStyle("daylight") end)
+		end
 		local modernOk = UI.ModernAvailable()
 		local modern = root:CreateRadio("Modern" .. (modernOk and "" or " (not available)"),
 			function() return STYLE == "modern" end,
@@ -541,9 +618,96 @@ local function CreateModernFriendRow()
 	return row
 end
 
+-- Daylight UI card: a faint panel, accent wash and edge when selected, a
+-- round presence dot, and text in the player's Daylight font.
+local function CreateDaylightFriendRow()
+	local row = CreateFrame("Button", nil, list)
+	row:SetHeight(FRIEND_H - 4)
+
+	local bg = row:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetColorTexture(1, 1, 1, 0.035)
+
+	local ar, ag, ab = Accent()
+	row.selected = row:CreateTexture(nil, "BORDER")
+	row.selected:SetAllPoints()
+	row.selected:SetColorTexture(ar, ag, ab, 0.14)
+	row.selected:Hide()
+	row.edge = row:CreateTexture(nil, "ARTWORK")
+	row.edge:SetPoint("TOPLEFT")
+	row.edge:SetPoint("BOTTOMLEFT")
+	row.edge:SetWidth(2)
+	row.edge:SetColorTexture(ar, ag, ab, 1)
+	row.edge:Hide()
+
+	local hl = row:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints()
+	hl:SetColorTexture(1, 1, 1, 0.05)
+
+	row.icon = row:CreateTexture(nil, "OVERLAY")
+	row.icon:SetSize(8, 8)
+	row.icon:SetPoint("TOPLEFT", 10, -12)
+	row.icon:SetTexture("Interface\\Buttons\\WHITE8X8")
+	local mask = row:CreateMaskTexture()
+	mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	mask:SetAllPoints(row.icon)
+	row.icon:AddMaskTexture(mask)
+	row.daylightDot = true
+
+	row.name = DText(row, "body")
+	row.name:SetPoint("TOPLEFT", 26, -8)
+	row.name:SetPoint("RIGHT", -28, 0)
+
+	row.info = DText(row, "small")
+	row.info:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -4)
+	row.info:SetPoint("RIGHT", -10, 0)
+
+	row.where = DText(row, "small")
+	row.where:SetPoint("TOPLEFT", row.info, "BOTTOMLEFT", 0, -3)
+	row.where:SetPoint("RIGHT", -10, 0)
+
+	row.note = row:CreateTexture(nil, "ARTWORK")
+	row.note:SetSize(14, 14)
+	row.note:SetPoint("TOPRIGHT", -8, -8)
+	row.note:SetTexture("Interface\\Buttons\\UI-GuildButton-PublicNote-Up")
+	row.note:SetDesaturated(true)
+	row.note:SetVertexColor(Ink("LABEL"))
+
+	FriendRowScripts(row)
+	return row
+end
+
 local function CreateFriendRow()
+	if STYLE == "daylight" then return CreateDaylightFriendRow() end
 	if STYLE == "modern" then return CreateModernFriendRow() end
 	return CreateClassicFriendRow()
+end
+
+-- Daylight UI group header: label and count, a +/- on the right, a hairline.
+local function CreateDaylightHeaderRow()
+	local row = CreateFrame("Button", nil, list)
+	row:SetHeight(HEADER_H - 2)
+	local hl = row:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints()
+	hl:SetColorTexture(1, 1, 1, 0.04)
+
+	row.toggleText = DText(row, "body", "RIGHT")
+	row.toggleText:SetPoint("RIGHT", -8, 0)
+	row.toggleText:SetTextColor(Ink("LABEL"))
+
+	row.text = DText(row, "small")
+	row.text:SetPoint("LEFT", 6, 0)
+	row.text:SetPoint("RIGHT", row.toggleText, "LEFT", -4, 0)
+
+	row.line = row:CreateTexture(nil, "BACKGROUND")
+	local lr, lg, lb = Ink("LABEL")
+	row.line:SetColorTexture(lr, lg, lb, 0.2)
+	row.line:SetPoint("BOTTOMLEFT", 4, 0)
+	row.line:SetPoint("BOTTOMRIGHT", -4, 0)
+	row.line:SetHeight(1)
+
+	HeaderRowScripts(row)
+	return row
 end
 
 local function CreateClassicHeaderRow()
@@ -599,6 +763,7 @@ local function CreateModernHeaderRow()
 end
 
 local function CreateHeaderRow()
+	if STYLE == "daylight" then return CreateDaylightHeaderRow() end
 	if STYLE == "modern" then return CreateModernHeaderRow() end
 	return CreateClassicHeaderRow()
 end
@@ -728,8 +893,8 @@ local function Layout()
 
 	local y, avail = -4, ListHeight()
 	local nf, nh = 0, 0
-	-- Classic keeps its scroll bar inside the list box; modern hangs it outside.
-	local width = list:GetWidth() - (STYLE == "modern" and 4 or 26)
+	-- Classic keeps its scroll bar inside the list box; the others hang it outside.
+	local width = list:GetWidth() - (STYLE == "classic" and 26 or 4)
 	for i = offset + 1, #items do
 		local item = items[i]
 		local h = item.header and HEADER_H or FRIEND_H
@@ -741,7 +906,14 @@ local function Layout()
 			headerRows[nh] = row
 			row.group = item.group
 			local collapsed = ns.db.collapsed[item.group] and searchText == ""
-			if STYLE == "modern" then
+			if STYLE == "daylight" then
+				row.toggleText:SetText(collapsed and "+" or "-")
+				local lr, lg, lb = Ink("LABEL")
+				local vr, vg, vb = Ink("VALUE")
+				local or_, og, ob = Ink("OFF")
+				row.text:SetText(string.format("%s%s|r  %s%d|r%s/%d|r", Hex(lr, lg, lb), item.group,
+					Hex(vr, vg, vb), item.online, Hex(or_, og, ob), item.total))
+			elseif STYLE == "modern" then
 				row.toggle:SetAtlas(collapsed and "common-button-list-plus" or "common-button-list-minus", true)
 				row.text:SetText(string.format("%s %d/%d", item.group, item.online, item.total))
 			else
@@ -754,7 +926,11 @@ local function Layout()
 			friendRows[nf] = row
 			local f, status = item.f, item.status
 			row.key = item.key
-			if STYLE == "modern" then
+			if STYLE == "daylight" then
+				local role = status == "online" and "GOOD" or status == "away" and "WARN"
+					or status == "busy" and "BAD" or "OFF"
+				row.icon:SetVertexColor(Ink(role))
+			elseif STYLE == "modern" then
 				row.icon:SetAtlas(MODERN_STATUS[status] or MODERN_STATUS.offline)
 			else
 				row.icon:SetTexture(STATUS_ICONS[status] or STATUS_ICONS.offline)
@@ -762,7 +938,20 @@ local function Layout()
 			row.icon:SetAlpha(status == "unknown" and 0.4 or 1)
 			row.name:SetText(Names.Display(f.first, f.last))
 			local s = ns.Presence.Get(item.key)
-			if STATUS_ORDER[status] == 1 then
+			if STYLE == "daylight" then
+				local online = STATUS_ORDER[status] == 1
+				if online then
+					local r, g, b = ClassColor((s and s.class) or (f.lastSeen and f.lastSeen.class))
+					if r then row.name:SetTextColor(r, g, b) else row.name:SetTextColor(Ink("VALUE")) end
+				else
+					row.name:SetTextColor(Ink("OFF"))
+				end
+				local top, where = CardLines(item.key, f, status)
+				row.info:SetText(top)
+				row.where:SetText(where)
+				row.info:SetTextColor(Ink(online and "TEXT" or "OFF"))
+				row.where:SetTextColor(Ink(online and "LABEL" or "OFF"))
+			elseif STATUS_ORDER[status] == 1 then
 				local r, g, b = ClassColor((s and s.class) or (f.lastSeen and f.lastSeen.class))
 				row.name:SetTextColor(r or 1, g or 0.82, b or 0)
 				row.info:SetTextColor(0.9, 0.9, 0.9)
@@ -770,7 +959,9 @@ local function Layout()
 				row.name:SetTextColor(0.55, 0.55, 0.55)
 				row.info:SetTextColor(0.45, 0.45, 0.45)
 			end
-			if STYLE == "modern" then
+			if STYLE == "daylight" then
+				-- Colored and filled in above.
+			elseif STYLE == "modern" then
 				local top, where = CardLines(item.key, f, status)
 				row.info:SetText(top)
 				row.where:SetText(where)
@@ -783,9 +974,10 @@ local function Layout()
 			end
 			row.note:SetShown(f.note ~= "")
 			row.selected:SetShown(item.key == selectedKey)
+			if row.edge then row.edge:SetShown(item.key == selectedKey) end
 		end
 		row:ClearAllPoints()
-		row:SetPoint("TOPLEFT", list, "TOPLEFT", STYLE == "modern" and 2 or 4, y)
+		row:SetPoint("TOPLEFT", list, "TOPLEFT", STYLE == "classic" and 4 or 2, y)
 		row:SetWidth(width)
 		row:Show()
 		y = y - h
@@ -811,15 +1003,25 @@ local function Layout()
 	end
 end
 
+-- Daylight UI's buttons dim through their own SetOff.
+local function SetButtonEnabled(b, on)
+	on = on and true or false
+	if b.SetOff then b.SetOff(not on) else b:SetEnabled(on) end
+end
+
+local function SetButtonText(b, text)
+	if b.SetOff and b.text then b.text:SetText(text) else b:SetText(text) end
+end
+
 local function UpdateButtons()
 	if not frame or not frame:IsShown() then return end
 	local has = selectedKey ~= nil and ns.GetFriend(selectedKey) ~= nil
 	if not has then selectedKey = nil end
-	buttons.whisper:SetEnabled(has)
-	buttons.invite:SetEnabled(has)
-	buttons.remove:SetEnabled(has)
+	SetButtonEnabled(buttons.whisper, has)
+	SetButtonEnabled(buttons.invite, has)
+	SetButtonEnabled(buttons.remove, has)
 	local okP, isPlayer = pcall(UnitIsPlayer, "target")
-	buttons.target:SetEnabled(okP and Names.IsSafeValue(isPlayer) and isPlayer or false)
+	SetButtonEnabled(buttons.target, okP and Names.IsSafeValue(isPlayer) and isPlayer or false)
 end
 
 function UI.Refresh()
@@ -828,8 +1030,12 @@ function UI.Refresh()
 	Layout()
 	UpdateButtons()
 	local online, total = ns.CountFriends()
-	summaryText:SetText(string.format("Online: |cffffffff%d|r / %d", online, total))
-	sortButton:SetText("Sort: " .. (SORT_LABELS[ns.db.settings.sortBy] or "Status"))
+	if STYLE == "daylight" then
+		summaryText:SetText(string.format("%s%d|r online of %d", Hex(Accent()), online, total))
+	else
+		summaryText:SetText(string.format("Online: |cffffffff%d|r / %d", online, total))
+	end
+	SetButtonText(sortButton, "Sort: " .. (SORT_LABELS[ns.db.settings.sortBy] or "Status"))
 	if total == 0 then
 		frame.empty:SetText("No friends yet.\nClick Add Friend, or target a player and click Add Target.")
 		frame.empty:Show()
@@ -846,6 +1052,12 @@ end
 ---------------------------------------------------------------------------
 
 local function MakeButton(parent, text, width, onClick)
+	if STYLE == "daylight" then
+		local b = DUI().Button(parent, text, 24)
+		b:SetWidth(width)
+		b:SetScript("OnClick", onClick)
+		return b
+	end
 	local modern = STYLE == "modern"
 	local b = CreateFrame("Button", nil, parent, modern and "SharedButtonTemplate" or "UIPanelButtonTemplate")
 	b:SetSize(width, modern and 24 or 22)
@@ -1040,6 +1252,34 @@ local function BuildModernShell()
 	bottom:SetPoint("BOTTOM", 0, 2)
 end
 
+-- Daylight UI's window shell: icon, title and its close X.
+local function BuildDaylightShell()
+	local api = DUI()
+	frame = CreateFrame("Frame", "KindredForeverFrame", UIParent)
+	frame:SetSize(FRAME_W, FRAME_H)
+	api.Skin(frame, { window = true })
+	-- The shell is laid out for the size it's given; redo it when docking
+	-- changes the height.
+	frame:HookScript("OnSizeChanged", function(self) pcall(api.Skin, self, { window = true }) end)
+
+	local icon = frame:CreateTexture(nil, "ARTWORK")
+	icon:SetSize(28, 28)
+	icon:SetPoint("TOPLEFT", 14, -12)
+	icon:SetTexture(ICON)
+	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+	local title = DText(frame, "title")
+	title:SetPoint("TOPLEFT", icon, "TOPRIGHT", 10, 1)
+	title:SetText("Kindred")
+	title:SetTextColor(Ink("TITLE"))
+	frame.daylightTitle = title
+
+	if type(api.Close) == "function" then
+		local close = api.Close(frame, function() frame:Hide() end)
+		close:SetPoint("TOPRIGHT", -10, -10)
+	end
+end
+
 local function Divider(y, fromBottom)
 	local d = frame:CreateTexture(nil, "BORDER")
 	d:SetAtlas("perks-divider-short")
@@ -1109,6 +1349,13 @@ local function BuildModernSearch()
 	searchBox:HookScript("OnTextChanged", OnSearchChanged)
 end
 
+local function BuildDaylightSearch()
+	searchBox = DUI().Input(frame, { search = true, hint = "Search names, notes, zones", maxLetters = 40,
+		onChange = function() OnSearchChanged(searchBox) end })
+	searchBox:SetPoint("TOPLEFT", 14, -60)
+	searchBox:SetWidth(210)
+end
+
 local function BuildScrollBar(modern)
 	scrollBar = CreateFrame("Slider", nil, list)
 	scrollBar:SetOrientation("VERTICAL")
@@ -1124,7 +1371,21 @@ local function BuildScrollBar(modern)
 	scrollBar.down = ArrowButton(list, "Down")
 	scrollBar.down:SetScript("OnClick", function() offset = offset + 1; Layout() end)
 
-	if modern then
+	if STYLE == "daylight" then
+		-- A thin track with an accent thumb, no arrows.
+		scrollBar.noArrows = true
+		scrollBar:SetWidth(4)
+		scrollBar:SetPoint("TOPRIGHT", list, "TOPRIGHT", 12, -4)
+		scrollBar:SetPoint("BOTTOMRIGHT", list, "BOTTOMRIGHT", 12, 4)
+		local track = scrollBar:CreateTexture(nil, "BACKGROUND")
+		track:SetAllPoints()
+		track:SetColorTexture(1, 1, 1, 0.06)
+		local thumb = scrollBar:CreateTexture(nil, "ARTWORK")
+		local ar, ag, ab = Accent()
+		thumb:SetColorTexture(ar, ag, ab, 0.8)
+		thumb:SetSize(4, 40)
+		scrollBar:SetThumbTexture(thumb)
+	elseif modern then
 		-- MinimalScrollBar look: thin track and thumb, no arrows.
 		scrollBar.noArrows = true
 		scrollBar:SetWidth(8)
@@ -1154,8 +1415,15 @@ local function Build()
 	local m = METRICS[STYLE]
 	FRAME_W, FRAME_H, FRIEND_H, HEADER_H = m.w, m.h, m.friendH, m.headerH
 	local modern = STYLE == "modern"
+	local daylight = STYLE == "daylight"
 
-	if modern then BuildModernShell() else BuildClassicShell() end
+	if daylight then
+		BuildDaylightShell()
+	elseif modern then
+		BuildModernShell()
+	else
+		BuildClassicShell()
+	end
 	frame:SetSize(FRAME_W, FRAME_H)
 	frame:SetFrameStrata("MEDIUM")
 	frame:SetToplevel(true)
@@ -1175,9 +1443,19 @@ local function Build()
 	RestorePosition()
 
 	-- Row 1: online count + options.
-	summaryText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	local options
-	if modern then
+	if daylight then
+		summaryText = DText(frame, "small")
+		summaryText:SetPoint("TOPLEFT", frame.daylightTitle, "BOTTOMLEFT", 0, -2)
+		summaryText:SetTextColor(Ink("LABEL"))
+		options = MakeButton(frame, "Options", 80, function(self) OptionsMenu(self) end)
+		options:SetPoint("TOPRIGHT", -40, -12)
+	else
+		summaryText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	end
+	if daylight then
+		-- Placed above.
+	elseif modern then
 		summaryText:SetPoint("TOPLEFT", 64, -36)
 		options = MenuIconButton(function(self) OptionsMenu(self) end)
 		options:SetPoint("TOPRIGHT", -10, -28)
@@ -1188,14 +1466,19 @@ local function Build()
 	end
 
 	-- Row 2: search + sort.
-	if modern then BuildModernSearch() else BuildClassicSearch() end
-	searchBox:SetScript("OnEscapePressed", function(self)
-		self:SetText("")
-		self:ClearFocus()
-	end)
-	searchBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+	if daylight then
+		-- Daylight UI's box handles Escape (clear, then let go) and Enter itself.
+		BuildDaylightSearch()
+	else
+		if modern then BuildModernSearch() else BuildClassicSearch() end
+		searchBox:SetScript("OnEscapePressed", function(self)
+			self:SetText("")
+			self:ClearFocus()
+		end)
+		searchBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+	end
 
-	sortButton = MakeButton(frame, "Sort: Status", modern and 110 or 100, function()
+	sortButton = MakeButton(frame, "Sort: Status", (modern or daylight) and 110 or 100, function()
 		local current = ns.db.settings.sortBy
 		local nextSort = SORTS[1]
 		for i, s in ipairs(SORTS) do
@@ -1204,10 +1487,26 @@ local function Build()
 		ns.db.settings.sortBy = nextSort
 		UI.Refresh()
 	end)
-	sortButton:SetPoint("TOPRIGHT", modern and -12 or -18, modern and -63 or -55)
+	if daylight then
+		sortButton:SetPoint("TOPRIGHT", -14, -60)
+	else
+		sortButton:SetPoint("TOPRIGHT", modern and -12 or -18, modern and -63 or -55)
+	end
 
 	-- List area: an inset box (classic) or open cards between dividers.
-	if modern then
+	if daylight then
+		list = CreateFrame("Frame", nil, frame)
+		list:SetPoint("TOPLEFT", 12, -96)
+		list:SetPoint("BOTTOMRIGHT", -24, 84)
+		local lr, lg, lb = Ink("LABEL")
+		for _, edge in ipairs({ "TOP", "BOTTOM" }) do
+			local line = frame:CreateTexture(nil, "BORDER")
+			line:SetColorTexture(lr, lg, lb, 0.18)
+			line:SetHeight(1)
+			line:SetPoint(edge .. "LEFT", list, edge .. "LEFT", 0, edge == "TOP" and 3 or -3)
+			line:SetPoint(edge .. "RIGHT", list, edge .. "RIGHT", 12, edge == "TOP" and 3 or -3)
+		end
+	elseif modern then
 		Divider(-94)
 		Divider(80, true)
 		list = CreateFrame("Frame", nil, frame)
@@ -1232,16 +1531,23 @@ local function Build()
 		Layout()
 	end)
 
-	frame.empty = list:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+	if daylight then
+		frame.empty = DText(list, "body", "CENTER")
+		frame.empty:SetWordWrap(true)
+		frame.empty:SetTextColor(Ink("OFF"))
+	else
+		frame.empty = list:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+	end
 	frame.empty:SetPoint("CENTER")
 	frame.empty:SetWidth(240)
 
 	BuildScrollBar(modern)
 
 	-- Bottom buttons, two rows of three.
-	local bw = modern and 108 or 102
-	local x0, gap = modern and 14 or 18, 4
-	local y1, y2 = modern and 46 or 44, modern and 16 or 18
+	local bw = (modern or daylight) and 108 or 102
+	local x0, gap = (modern or daylight) and 14 or 18, 4
+	local y1, y2 = (modern or daylight) and 46 or 44, (modern or daylight) and 16 or 18
+	if daylight then bw = math.floor((FRAME_W - 2 * x0 - 2 * gap) / 3) end
 	buttons.add = MakeButton(frame, "Add Friend", bw, function() UI.PromptAdd() end)
 	buttons.add:SetPoint("BOTTOMLEFT", x0, y1)
 	buttons.target = MakeButton(frame, "Add Target", bw, function() ns.AddFromUnit("target") end)
@@ -1289,6 +1595,21 @@ function UI.Init()
 	if eventsHooked then return end
 	eventsHooked = true
 	ns.On("PLAYER_TARGET_CHANGED", UpdateButtons)
+	-- Daylight UI's font, accent or sizes changed: the Daylight look reads
+	-- them as it's built, so build it again (once a burst of changes settles).
+	local api = DUI()
+	if api and type(api.On) == "function" then
+		local pending = false
+		pcall(api.On, "StyleChanged", function()
+			if ns.Daylight then ns.Daylight.UpdateChecked() end
+			if STYLE ~= "daylight" or pending then return end
+			pending = true
+			C_Timer.After(0.3, function()
+				pending = false
+				if STYLE == "daylight" then UI.Rebuild(true) end
+			end)
+		end, "KindredForever")
+	end
 	-- Refresh "x min ago" text while open.
 	C_Timer.NewTicker(30, function() if frame and frame:IsShown() then ns.RequestRefresh() end end)
 end
@@ -1310,8 +1631,11 @@ function UI.ToggleDocked(anchor, xOffset)
 	frame:ClearAllPoints()
 	frame:SetPoint("TOPLEFT", anchor, "TOPRIGHT", xOffset or 0, 0)
 	-- Modern: same height as the panel so the two read as one window.
-	if STYLE == "modern" and anchor:GetHeight() then
-		frame:SetHeight(anchor:GetHeight())
+	-- Converted through effective scale: the panel may be scaled differently
+	-- (Daylight UI's windows have their own scale).
+	if STYLE ~= "classic" and anchor:GetHeight() then
+		local h = anchor:GetHeight() * anchor:GetEffectiveScale() / frame:GetEffectiveScale()
+		frame:SetHeight(h)
 	end
 	if frame:IsShown() then
 		UI.Refresh()
@@ -1336,9 +1660,15 @@ end
 
 -- Rebuild the window in the other look, keeping it open (and docked) if it was.
 function UI.SetStyle(style)
-	ns.db.settings.style = style
+	ns.db.settings[StyleSetting()] = style
+	UI.Rebuild()
+end
+
+-- Build the window again (keeping it open and docked if it was). force:
+-- even when the look is unchanged, e.g. Daylight UI's font or accent changed.
+function UI.Rebuild(force)
 	if not frame then return end
-	if ResolveStyle() == STYLE then return end
+	if not force and ResolveStyle() == STYLE then return end
 	local wasShown, dock, x = frame:IsShown(), dockedTo, dockX
 	frame:Hide()
 	frame:SetScript("OnHide", nil)
