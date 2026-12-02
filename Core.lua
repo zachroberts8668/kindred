@@ -3,7 +3,7 @@
 local ADDON_NAME, ns = ...
 local Names = ns.Names
 
-ns.VERSION = "1.2.0"
+ns.VERSION = "1.3.0"
 ns.DEFAULT_GROUP = "Friends"
 
 local CHAT_PREFIX = "|cffffd100Kindred:|r "

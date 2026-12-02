@@ -1,6 +1,6 @@
 # Kindred Forever
 
-## Unreleased
+## v1.3.0
 
 - **Daylight UI support:** with Daylight UI's own Social window, a Kindred tab now sits on its right edge and opens Kindred beside it. In Daylight UI's mailbox, your Kindred friends appear among the name suggestions under "To", and **Send Mail** from a friend's menu fills it in. You no longer need to switch back to the game's windows.
 - **Daylight UI look:** while Daylight UI is loaded, the Kindred window uses its style: its window frame, fonts, buttons, search box and colors, following your accent and font choices. Prefer another look? Options > Window style (or `/ff style`); your choice with Daylight UI is kept separately from your usual one.
